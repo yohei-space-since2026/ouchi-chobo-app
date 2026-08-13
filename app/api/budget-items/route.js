@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseAdmin';
 
-const VALID_TYPES = ['income', 'fixed', 'variable', 'asset'];
+const VALID_TYPES = ['income', 'fixed', 'variable', 'discretionary', 'asset'];
 
 export async function GET(request) {
   const month = request.nextUrl.searchParams.get('month');
@@ -48,7 +48,8 @@ export async function GET(request) {
     type: it.type,
     label: it.label,
     amount: it.amount,
-    sort_order: it.sort_order
+    sort_order: it.sort_order,
+    excluded: it.excluded
   }));
   const { data: inserted, error: insertError } = await db
     .from('kakeibo_budget_items')
@@ -101,11 +102,12 @@ export async function PATCH(request) {
     return NextResponse.json({ ok: true });
   }
 
-  const { id, label, amount } = body;
+  const { id, label, amount, excluded } = body;
   if (!id) return NextResponse.json({ error: 'id is required' }, { status: 400 });
   const update = {};
   if (label !== undefined) update.label = label;
   if (amount !== undefined) update.amount = Math.round(Number(amount)) || 0;
+  if (excluded !== undefined) update.excluded = !!excluded;
 
   const { data, error } = await supabaseAdmin()
     .from('kakeibo_budget_items')

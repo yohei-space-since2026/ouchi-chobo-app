@@ -106,3 +106,18 @@ alter table kakeibo_registrants enable row level security;
 -- ポリシーは作らない（service_role / secret key だけがRLSをバイパスしてアクセスできる）
 -- 初期データは投入しない。登録者は「設定」画面から自由に追加してください。
 
+-- ============================================================
+-- 追記（2026-08 update その4）: 支出を「固定費（定額）」「固定費（変動）」「変動費」の3種類に分割
+-- 既存の 'variable' は「固定費（変動）」として扱いを継続（データ移行不要）。
+-- 新しく本当の「変動費」用に discretionary を追加。
+-- ============================================================
+alter table kakeibo_budget_items drop constraint if exists kakeibo_budget_items_type_check;
+alter table kakeibo_budget_items add constraint kakeibo_budget_items_type_check
+  check (type in ('income','fixed','variable','discretionary','asset'));
+
+-- ============================================================
+-- 追記（2026-08 update その5）: 固定費・変動費の項目を「集計から除外」できるように
+-- （カード引き落とし額など、他の項目と二重計上になるものを除外するため）
+-- ============================================================
+alter table kakeibo_budget_items add column if not exists excluded boolean not null default false;
+

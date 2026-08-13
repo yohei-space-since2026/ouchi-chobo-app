@@ -162,6 +162,8 @@ export default function Home() {
   const [newFixedAmount, setNewFixedAmount] = useState('');
   const [newVariableLabel, setNewVariableLabel] = useState('');
   const [newVariableAmount, setNewVariableAmount] = useState('');
+  const [newDiscretionaryLabel, setNewDiscretionaryLabel] = useState('');
+  const [newDiscretionaryAmount, setNewDiscretionaryAmount] = useState('');
   const [newAssetLabel, setNewAssetLabel] = useState('');
   const [newAssetAmount, setNewAssetAmount] = useState('');
   const [editingBudgetItemId, setEditingBudgetItemId] = useState(null);
@@ -328,21 +330,27 @@ export default function Home() {
   const incomeItems = useMemo(() => budgetItems.filter((i) => i.type === 'income'), [budgetItems]);
   const fixedItems = useMemo(() => budgetItems.filter((i) => i.type === 'fixed'), [budgetItems]);
   const variableItems = useMemo(() => budgetItems.filter((i) => i.type === 'variable'), [budgetItems]);
+  const discretionaryItems = useMemo(() => budgetItems.filter((i) => i.type === 'discretionary'), [budgetItems]);
   const assetItems = useMemo(() => budgetItems.filter((i) => i.type === 'asset'), [budgetItems]);
   const fixedDrag = useDragReorder(fixedItems, (i) => i.id, (order) => reorderBudgetItems('fixed', order));
   const variableDrag = useDragReorder(variableItems, (i) => i.id, (order) => reorderBudgetItems('variable', order));
+  const discretionaryDrag = useDragReorder(discretionaryItems, (i) => i.id, (order) => reorderBudgetItems('discretionary', order));
   const incomeTotal = useMemo(() => incomeItems.reduce((s, i) => s + Number(i.amount), 0), [incomeItems]);
   const fixedTotal = useMemo(() => fixedItems.reduce((s, i) => s + Number(i.amount), 0), [fixedItems]);
+  const fixedExcludedTotal = useMemo(() => fixedItems.filter((i) => i.excluded).reduce((s, i) => s + Number(i.amount), 0), [fixedItems]);
   const variableTotal = useMemo(() => variableItems.reduce((s, i) => s + Number(i.amount), 0), [variableItems]);
+  const variableExcludedTotal = useMemo(() => variableItems.filter((i) => i.excluded).reduce((s, i) => s + Number(i.amount), 0), [variableItems]);
+  const discretionaryTotal = useMemo(() => discretionaryItems.reduce((s, i) => s + Number(i.amount), 0), [discretionaryItems]);
   const assetTotal = useMemo(() => assetItems.reduce((s, i) => s + Number(i.amount), 0), [assetItems]);
-  const expenseTotal = fixedTotal + variableTotal;
+  // 全体の収支には、カード払いなどで二重計上になる「除外」項目の金額を含めない
+  const expenseTotal = (fixedTotal - fixedExcludedTotal) + (variableTotal - variableExcludedTotal) + discretionaryTotal;
   const balance = incomeTotal - expenseTotal;
 
-  function sumByType(items, type) {
-    return items.filter((i) => i.type === type).reduce((s, i) => s + Number(i.amount), 0);
+  function sumByType(items, type, onlyIncluded) {
+    return items.filter((i) => i.type === type && (!onlyIncluded || !i.excluded)).reduce((s, i) => s + Number(i.amount), 0);
   }
   const prevIncomeTotal = useMemo(() => sumByType(prevBudgetItems, 'income'), [prevBudgetItems]);
-  const prevExpenseTotal = useMemo(() => sumByType(prevBudgetItems, 'fixed') + sumByType(prevBudgetItems, 'variable'), [prevBudgetItems]);
+  const prevExpenseTotal = useMemo(() => sumByType(prevBudgetItems, 'fixed', true) + sumByType(prevBudgetItems, 'variable', true) + sumByType(prevBudgetItems, 'discretionary'), [prevBudgetItems]);
   const prevBalance = prevIncomeTotal - prevExpenseTotal;
   const prevAssetTotal = useMemo(() => sumByType(prevBudgetItems, 'asset'), [prevBudgetItems]);
   const deltaIncome = incomeTotal - prevIncomeTotal;
@@ -464,6 +472,7 @@ export default function Home() {
     income: [newIncomeLabel, setNewIncomeLabel, newIncomeAmount, setNewIncomeAmount],
     fixed: [newFixedLabel, setNewFixedLabel, newFixedAmount, setNewFixedAmount],
     variable: [newVariableLabel, setNewVariableLabel, newVariableAmount, setNewVariableAmount],
+    discretionary: [newDiscretionaryLabel, setNewDiscretionaryLabel, newDiscretionaryAmount, setNewDiscretionaryAmount],
     asset: [newAssetLabel, setNewAssetLabel, newAssetAmount, setNewAssetAmount]
   };
   async function addBudgetItem(type) {
@@ -496,6 +505,11 @@ export default function Home() {
     });
     try { await api('/api/budget-items', { method: 'PATCH', body: JSON.stringify({ order }) }); }
     catch { setErrorMsg('並び替えの保存に失敗しました。'); await loadBudgetItems(monthOffset); }
+  }
+  async function toggleBudgetItemExcluded(item) {
+    setBudgetItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, excluded: !i.excluded } : i)));
+    try { await api('/api/budget-items', { method: 'PATCH', body: JSON.stringify({ id: item.id, excluded: !item.excluded }) }); }
+    catch { setErrorMsg('項目の更新に失敗しました。'); await loadBudgetItems(monthOffset); }
   }
 
   const SAMPLE_TAG = 'サンプル:';
@@ -847,7 +861,7 @@ export default function Home() {
             <div className="card">
               <div className="section-title">収支サマリー（{monthLabelOf(monthOffset)}）</div>
               <div className="budget-summary-row"><span>収入合計</span><span><b>{yen(incomeTotal)}</b><DeltaTag value={deltaIncome} /></span></div>
-              <div className="budget-summary-row"><span>支出合計（固定費＋変動費）</span><span><b>{yen(expenseTotal)}</b><DeltaTag value={deltaExpense} /></span></div>
+              <div className="budget-summary-row"><span>支出合計</span><span><b>{yen(expenseTotal)}</b><DeltaTag value={deltaExpense} /></span></div>
               <div className="budget-summary-row total">
                 <span>収支（収入 − 支出）＝手残り</span>
                 <span><b className={balance < 0 ? 'neg' : ''}>{yen(balance)}</b><DeltaTag value={deltaBalance} /></span>
@@ -886,8 +900,9 @@ export default function Home() {
             <div className="card">
               <div className="section-title">支出</div>
 
-              <div className="budget-subheading">固定費<span className="budget-subtotal">{yen(fixedTotal)}</span></div>
-              {fixedItems.length === 0 && <div className="empty-state">まだ固定費の記録がありません。</div>}
+              <div className="budget-subheading">固定費（定額）<span className="budget-subtotal">{yen(fixedTotal)}</span></div>
+              {fixedExcludedTotal > 0 && <div className="budget-subhint">うち{yen(fixedExcludedTotal)}はカード分のため合計から除外</div>}
+              {fixedItems.length === 0 && <div className="empty-state">まだ固定費（定額）の記録がありません。</div>}
               <div ref={fixedDrag.containerRef}>
                 {fixedDrag.order.map((item, i) => editingBudgetItemId === item.id ? (
                   <div className="manage-row" key={item.id}>
@@ -897,10 +912,11 @@ export default function Home() {
                     <button className="manage-del" onClick={cancelEditBudgetItem} aria-label="キャンセル">✕</button>
                   </div>
                 ) : (
-                  <div className={'manage-row' + (fixedDrag.dragIndex === i ? ' dragging' : '')} key={item.id}>
+                  <div className={'manage-row' + (fixedDrag.dragIndex === i ? ' dragging' : '') + (item.excluded ? ' excluded' : '')} key={item.id}>
                     <span className="drag-handle" onPointerDown={(e) => fixedDrag.onPointerDown(e, i)}>⠿</span>
-                    <div className="manage-name">{item.label}</div>
+                    <div className="manage-name">{item.label}{item.excluded && <span className="excluded-tag">集計外</span>}</div>
                     <div style={{ textAlign: 'right' }}><div style={{ fontWeight: 700 }}>{yen(item.amount)}</div><DeltaTag value={deltaFor(item.amount, item.label, 'fixed')} /></div>
+                    <button className={'manage-del' + (item.excluded ? ' active' : '')} onClick={() => toggleBudgetItemExcluded(item)} aria-label="集計から除外" title="集計から除外（他の項目と二重計上になる場合）">⦸</button>
                     <button className="manage-del" onClick={() => startEditBudgetItem(item)} aria-label="編集">✎</button>
                     <button className="manage-del" onClick={() => deleteBudgetItem(item.id)} aria-label="削除">✕</button>
                   </div>
@@ -912,8 +928,9 @@ export default function Home() {
                 <button onClick={() => addBudgetItem('fixed')}>追加</button>
               </div>
 
-              <div className="budget-subheading" style={{ marginTop: 16 }}>変動費<span className="budget-subtotal">{yen(variableTotal)}</span></div>
-              {variableItems.length === 0 && <div className="empty-state">まだ変動費の記録がありません。</div>}
+              <div className="budget-subheading" style={{ marginTop: 16 }}>固定費（変動）<span className="budget-subtotal">{yen(variableTotal)}</span></div>
+              {variableExcludedTotal > 0 && <div className="budget-subhint">うち{yen(variableExcludedTotal)}はカード分のため合計から除外</div>}
+              {variableItems.length === 0 && <div className="empty-state">まだ固定費（変動）の記録がありません。</div>}
               <div ref={variableDrag.containerRef}>
                 {variableDrag.order.map((item, i) => editingBudgetItemId === item.id ? (
                   <div className="manage-row" key={item.id}>
@@ -923,10 +940,11 @@ export default function Home() {
                     <button className="manage-del" onClick={cancelEditBudgetItem} aria-label="キャンセル">✕</button>
                   </div>
                 ) : (
-                  <div className={'manage-row' + (variableDrag.dragIndex === i ? ' dragging' : '')} key={item.id}>
+                  <div className={'manage-row' + (variableDrag.dragIndex === i ? ' dragging' : '') + (item.excluded ? ' excluded' : '')} key={item.id}>
                     <span className="drag-handle" onPointerDown={(e) => variableDrag.onPointerDown(e, i)}>⠿</span>
-                    <div className="manage-name">{item.label}</div>
+                    <div className="manage-name">{item.label}{item.excluded && <span className="excluded-tag">集計外</span>}</div>
                     <div style={{ textAlign: 'right' }}><div style={{ fontWeight: 700 }}>{yen(item.amount)}</div><DeltaTag value={deltaFor(item.amount, item.label, 'variable')} /></div>
+                    <button className={'manage-del' + (item.excluded ? ' active' : '')} onClick={() => toggleBudgetItemExcluded(item)} aria-label="集計から除外" title="集計から除外（変動費と二重計上になる場合）">⦸</button>
                     <button className="manage-del" onClick={() => startEditBudgetItem(item)} aria-label="編集">✎</button>
                     <button className="manage-del" onClick={() => deleteBudgetItem(item.id)} aria-label="削除">✕</button>
                   </div>
@@ -936,6 +954,32 @@ export default function Home() {
                 <input type="text" placeholder="例）現金おろした分・カード引き落とし" value={newVariableLabel} onChange={(e) => setNewVariableLabel(e.target.value)} style={{ flex: 2 }} />
                 <input type="number" placeholder="金額" value={newVariableAmount} onChange={(e) => setNewVariableAmount(e.target.value)} style={{ flex: 1 }} />
                 <button onClick={() => addBudgetItem('variable')}>追加</button>
+              </div>
+
+              <div className="budget-subheading" style={{ marginTop: 16 }}>変動費<span className="budget-subtotal">{yen(discretionaryTotal)}</span></div>
+              {discretionaryItems.length === 0 && <div className="empty-state">まだ変動費の記録がありません。</div>}
+              <div ref={discretionaryDrag.containerRef}>
+                {discretionaryDrag.order.map((item, i) => editingBudgetItemId === item.id ? (
+                  <div className="manage-row" key={item.id}>
+                    <input type="text" style={{ flex: 1 }} value={editBudgetItemDraft.label} onChange={(ev) => setEditBudgetItemDraft({ ...editBudgetItemDraft, label: ev.target.value })} />
+                    <input type="number" style={{ width: 100 }} value={editBudgetItemDraft.amount} onChange={(ev) => setEditBudgetItemDraft({ ...editBudgetItemDraft, amount: ev.target.value })} />
+                    <button className="manage-del" onClick={() => saveEditBudgetItem(item.id)} aria-label="保存">✓</button>
+                    <button className="manage-del" onClick={cancelEditBudgetItem} aria-label="キャンセル">✕</button>
+                  </div>
+                ) : (
+                  <div className={'manage-row' + (discretionaryDrag.dragIndex === i ? ' dragging' : '')} key={item.id}>
+                    <span className="drag-handle" onPointerDown={(e) => discretionaryDrag.onPointerDown(e, i)}>⠿</span>
+                    <div className="manage-name">{item.label}</div>
+                    <div style={{ textAlign: 'right' }}><div style={{ fontWeight: 700 }}>{yen(item.amount)}</div><DeltaTag value={deltaFor(item.amount, item.label, 'discretionary')} /></div>
+                    <button className="manage-del" onClick={() => startEditBudgetItem(item)} aria-label="編集">✎</button>
+                    <button className="manage-del" onClick={() => deleteBudgetItem(item.id)} aria-label="削除">✕</button>
+                  </div>
+                ))}
+              </div>
+              <div className="add-row">
+                <input type="text" placeholder="例）交際費・お小遣い" value={newDiscretionaryLabel} onChange={(e) => setNewDiscretionaryLabel(e.target.value)} style={{ flex: 2 }} />
+                <input type="number" placeholder="金額" value={newDiscretionaryAmount} onChange={(e) => setNewDiscretionaryAmount(e.target.value)} style={{ flex: 1 }} />
+                <button onClick={() => addBudgetItem('discretionary')}>追加</button>
               </div>
             </div>
 
