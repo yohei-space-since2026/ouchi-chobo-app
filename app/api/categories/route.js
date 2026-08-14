@@ -12,6 +12,17 @@ export async function GET() {
 
 export async function POST(request) {
   const body = await request.json().catch(() => ({}));
+
+  // 並び替え（{order: [name, ...]}）
+  if (Array.isArray(body.order)) {
+    const results = await Promise.all(
+      body.order.map((name, i) => supabaseAdmin().from('kakeibo_categories').update({ sort_order: i + 1 }).eq('name', name))
+    );
+    const failed = results.find((r) => r.error);
+    if (failed) return NextResponse.json({ error: failed.error.message }, { status: 500 });
+    return NextResponse.json({ ok: true });
+  }
+
   const { name, color } = body;
   if (!name || !color) return NextResponse.json({ error: 'name and color are required' }, { status: 400 });
 

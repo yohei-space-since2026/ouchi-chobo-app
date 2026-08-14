@@ -62,6 +62,17 @@ export async function GET(request) {
 
 export async function POST(request) {
   const body = await request.json().catch(() => ({}));
+
+  // 並び替え（{order: [id, ...]}）
+  if (Array.isArray(body.order)) {
+    const results = await Promise.all(
+      body.order.map((id, i) => supabaseAdmin().from('kakeibo_budget_items').update({ sort_order: i + 1 }).eq('id', id))
+    );
+    const failed = results.find((r) => r.error);
+    if (failed) return NextResponse.json({ error: failed.error.message }, { status: 500 });
+    return NextResponse.json({ ok: true });
+  }
+
   const { month, type, label, amount } = body;
   if (!month || !type || !label) {
     return NextResponse.json({ error: 'month, type, label は必須です' }, { status: 400 });

@@ -52,73 +52,31 @@ async function api(path, options) {
   return data;
 }
 
-// ドラッグ&ドロップで並び替えるための小さなフック。
-// Pointer Eventsは機種によって挙動が不安定なため、あえてtouch/mouseイベントを別々に扱う
-// 昔ながらの方式にしている（互換性重視）。
-function useDragReorder(items, keyOf, onCommit) {
-  const containerRef = useRef(null);
-  const dragFromRef = useRef(null);
-  const orderRef = useRef(items);
-  const onCommitRef = useRef(onCommit);
-  const keyOfRef = useRef(keyOf);
-  const [order, setOrder] = useState(items);
-  const [dragIndex, setDragIndex] = useState(null);
+// 並び替え用のシンプルなヘルパー。
+// ドラッグ操作は端末による差が大きく不安定だったため、▲▼ボタンで1つずつ動かす方式にしている。
+// 表示は常に親が持つ配列そのものを使い（ローカルの複製を持たない）、
+// 並び替え後の順序を onCommit に渡すだけ、という単純な作りにして不具合の余地をなくしている。
+function useReorder(items, keyOf, onCommit) {
+  function move(index, delta) {
+    const target = index + delta;
+    if (index < 0 || index >= items.length) return;
+    if (target < 0 || target >= items.length) return;
+    const next = [...items];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    onCommit(next.map(keyOf));
+  }
+  return { move, count: items.length };
+}
 
-  useEffect(() => { if (dragIndex === null) setOrder(items); }, [items]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { orderRef.current = order; }, [order]);
-  useEffect(() => { onCommitRef.current = onCommit; });
-  useEffect(() => { keyOfRef.current = keyOf; });
-
-  useEffect(() => {
-    function moveTo(y) {
-      if (dragFromRef.current === null || !containerRef.current) return;
-      const rows = Array.from(containerRef.current.children);
-      let targetIndex = dragFromRef.current;
-      rows.forEach((row, i) => {
-        const rect = row.getBoundingClientRect();
-        if (y >= rect.top && y <= rect.bottom) targetIndex = i;
-      });
-      if (targetIndex !== dragFromRef.current) {
-        setOrder((prev) => {
-          const next = [...prev];
-          const [moved] = next.splice(dragFromRef.current, 1);
-          next.splice(targetIndex, 0, moved);
-          return next;
-        });
-        dragFromRef.current = targetIndex;
-        setDragIndex(targetIndex);
-      }
-    }
-    function finishDrag() {
-      if (dragFromRef.current !== null) onCommitRef.current(orderRef.current.map(keyOfRef.current));
-      dragFromRef.current = null;
-      setDragIndex(null);
-    }
-    function onMouseMove(e) { if (dragFromRef.current !== null) moveTo(e.clientY); }
-    function onTouchMove(e) {
-      if (dragFromRef.current === null) return;
-      e.preventDefault();
-      const t = e.touches && e.touches[0];
-      if (t) moveTo(t.clientY);
-    }
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', finishDrag);
-    window.addEventListener('touchmove', onTouchMove, { passive: false });
-    window.addEventListener('touchend', finishDrag);
-    window.addEventListener('touchcancel', finishDrag);
-    return () => {
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', finishDrag);
-      window.removeEventListener('touchmove', onTouchMove);
-      window.removeEventListener('touchend', finishDrag);
-      window.removeEventListener('touchcancel', finishDrag);
-    };
-  }, []); // refのみを使うので一度だけ登録すればよい
-
-  function startDrag(index) { dragFromRef.current = index; setDragIndex(index); }
-  function onMouseDown(e, index) { e.preventDefault(); startDrag(index); }
-  function onTouchStart(e, index) { startDrag(index); }
-  return { containerRef, order, dragIndex, onMouseDown, onTouchStart };
+// 上下ボタン。先頭/末尾では押せないようにしてある。
+function ReorderButtons({ index, count, onMove }) {
+  return (
+    <span className="reorder-btns">
+      <button className="reorder-btn" onClick={() => onMove(index, -1)} disabled={index === 0} aria-label="上へ移動">▲</button>
+      <button className="reorder-btn" onClick={() => onMove(index, 1)} disabled={index === count - 1} aria-label="下へ移動">▼</button>
+    </span>
+  );
 }
 
 export default function Home() {
@@ -329,8 +287,8 @@ export default function Home() {
   }
 
   const methodItems = useMemo(() => methods.map((m) => ({ name: m })), [methods]);
-  const categoryDrag = useDragReorder(categories, (c) => c.name, reorderCategories);
-  const methodDrag = useDragReorder(methodItems, (m) => m.name, reorderMethods);
+  const categoryReorder = useReorder(categories, (c) => c.name, reorderCategories);
+  const methodReorder = useReorder(methodItems, (m) => m.name, reorderMethods);
 
   const totalBudget = useMemo(() => categories.reduce((s, c) => s + (Number(budgets[c.name]) || 0), 0), [categories, budgets]);
   const totalSpent = useMemo(() => expenses.reduce((s, e) => s + Number(e.amount), 0), [expenses]);
@@ -340,9 +298,9 @@ export default function Home() {
   const variableItems = useMemo(() => budgetItems.filter((i) => i.type === 'variable'), [budgetItems]);
   const discretionaryItems = useMemo(() => budgetItems.filter((i) => i.type === 'discretionary'), [budgetItems]);
   const assetItems = useMemo(() => budgetItems.filter((i) => i.type === 'asset'), [budgetItems]);
-  const fixedDrag = useDragReorder(fixedItems, (i) => i.id, (order) => reorderBudgetItems('fixed', order));
-  const variableDrag = useDragReorder(variableItems, (i) => i.id, (order) => reorderBudgetItems('variable', order));
-  const discretionaryDrag = useDragReorder(discretionaryItems, (i) => i.id, (order) => reorderBudgetItems('discretionary', order));
+  const fixedReorder = useReorder(fixedItems, (i) => i.id, (order) => reorderBudgetItems('fixed', order));
+  const variableReorder = useReorder(variableItems, (i) => i.id, (order) => reorderBudgetItems('variable', order));
+  const discretionaryReorder = useReorder(discretionaryItems, (i) => i.id, (order) => reorderBudgetItems('discretionary', order));
   const incomeTotal = useMemo(() => incomeItems.reduce((s, i) => s + Number(i.amount), 0), [incomeItems]);
   const fixedTotal = useMemo(() => fixedItems.reduce((s, i) => s + Number(i.amount), 0), [fixedItems]);
   const fixedExcludedTotal = useMemo(() => fixedItems.filter((i) => i.excluded).reduce((s, i) => s + Number(i.amount), 0), [fixedItems]);
@@ -445,12 +403,12 @@ export default function Home() {
   }
   async function reorderCategories(order) {
     setCategories((prev) => order.map((name) => prev.find((c) => c.name === name)).filter(Boolean));
-    try { await api('/api/categories', { method: 'PATCH', body: JSON.stringify({ order }) }); }
+    try { await api('/api/categories', { method: 'POST', body: JSON.stringify({ order }) }); }
     catch { setErrorMsg('カテゴリの並び替えの保存に失敗しました。'); await loadCore(); }
   }
   async function reorderMethods(order) {
     setMethods(order);
-    try { await api('/api/methods', { method: 'PATCH', body: JSON.stringify({ order }) }); }
+    try { await api('/api/methods', { method: 'POST', body: JSON.stringify({ order }) }); }
     catch { setErrorMsg('支払い方法の並び替えの保存に失敗しました。'); await loadCore(); }
   }
 
@@ -511,7 +469,7 @@ export default function Home() {
       const others = prev.filter((i) => i.type !== type);
       return [...others, ...reordered];
     });
-    try { await api('/api/budget-items', { method: 'PATCH', body: JSON.stringify({ order }) }); }
+    try { await api('/api/budget-items', { method: 'POST', body: JSON.stringify({ order }) }); }
     catch { setErrorMsg('並び替えの保存に失敗しました。'); await loadBudgetItems(monthOffset); }
   }
   async function toggleBudgetItemExcluded(item) {
@@ -911,8 +869,8 @@ export default function Home() {
               <div className="budget-subheading">固定費（定額）<span className="budget-subtotal">{yen(fixedTotal)}</span></div>
               {fixedExcludedTotal > 0 && <div className="budget-subhint">うち{yen(fixedExcludedTotal)}はカード分のため合計から除外</div>}
               {fixedItems.length === 0 && <div className="empty-state">まだ固定費（定額）の記録がありません。</div>}
-              <div ref={fixedDrag.containerRef}>
-                {fixedDrag.order.map((item, i) => editingBudgetItemId === item.id ? (
+              <div>
+                {fixedItems.map((item, i) => editingBudgetItemId === item.id ? (
                   <div className="manage-row" key={item.id}>
                     <input type="text" style={{ flex: 1 }} value={editBudgetItemDraft.label} onChange={(ev) => setEditBudgetItemDraft({ ...editBudgetItemDraft, label: ev.target.value })} />
                     <input type="number" style={{ width: 100 }} value={editBudgetItemDraft.amount} onChange={(ev) => setEditBudgetItemDraft({ ...editBudgetItemDraft, amount: ev.target.value })} />
@@ -920,8 +878,8 @@ export default function Home() {
                     <button className="manage-del" onClick={cancelEditBudgetItem} aria-label="キャンセル">✕</button>
                   </div>
                 ) : (
-                  <div className={'manage-row' + (fixedDrag.dragIndex === i ? ' dragging' : '') + (item.excluded ? ' excluded' : '')} key={item.id}>
-                    <span className="drag-handle" onMouseDown={(e) => fixedDrag.onMouseDown(e, i)} onTouchStart={(e) => fixedDrag.onTouchStart(e, i)}>⠿</span>
+                  <div className={'manage-row' + (item.excluded ? ' excluded' : '')} key={item.id}>
+                    <ReorderButtons index={i} count={fixedReorder.count} onMove={fixedReorder.move} />
                     <div className="manage-name">{item.label}{item.excluded && <span className="excluded-tag">集計外</span>}</div>
                     <div style={{ textAlign: 'right' }}><div style={{ fontWeight: 700 }}>{yen(item.amount)}</div><DeltaTag value={deltaFor(item.amount, item.label, 'fixed')} /></div>
                     <button className={'manage-del' + (item.excluded ? ' active' : '')} onClick={() => toggleBudgetItemExcluded(item)} aria-label="集計から除外" title="集計から除外（他の項目と二重計上になる場合）">⦸</button>
@@ -939,8 +897,8 @@ export default function Home() {
               <div className="budget-subheading" style={{ marginTop: 16 }}>固定費（変動）<span className="budget-subtotal">{yen(variableTotal)}</span></div>
               {variableExcludedTotal > 0 && <div className="budget-subhint">うち{yen(variableExcludedTotal)}はカード分のため合計から除外</div>}
               {variableItems.length === 0 && <div className="empty-state">まだ固定費（変動）の記録がありません。</div>}
-              <div ref={variableDrag.containerRef}>
-                {variableDrag.order.map((item, i) => editingBudgetItemId === item.id ? (
+              <div>
+                {variableItems.map((item, i) => editingBudgetItemId === item.id ? (
                   <div className="manage-row" key={item.id}>
                     <input type="text" style={{ flex: 1 }} value={editBudgetItemDraft.label} onChange={(ev) => setEditBudgetItemDraft({ ...editBudgetItemDraft, label: ev.target.value })} />
                     <input type="number" style={{ width: 100 }} value={editBudgetItemDraft.amount} onChange={(ev) => setEditBudgetItemDraft({ ...editBudgetItemDraft, amount: ev.target.value })} />
@@ -948,8 +906,8 @@ export default function Home() {
                     <button className="manage-del" onClick={cancelEditBudgetItem} aria-label="キャンセル">✕</button>
                   </div>
                 ) : (
-                  <div className={'manage-row' + (variableDrag.dragIndex === i ? ' dragging' : '') + (item.excluded ? ' excluded' : '')} key={item.id}>
-                    <span className="drag-handle" onMouseDown={(e) => variableDrag.onMouseDown(e, i)} onTouchStart={(e) => variableDrag.onTouchStart(e, i)}>⠿</span>
+                  <div className={'manage-row' + (item.excluded ? ' excluded' : '')} key={item.id}>
+                    <ReorderButtons index={i} count={variableReorder.count} onMove={variableReorder.move} />
                     <div className="manage-name">{item.label}{item.excluded && <span className="excluded-tag">集計外</span>}</div>
                     <div style={{ textAlign: 'right' }}><div style={{ fontWeight: 700 }}>{yen(item.amount)}</div><DeltaTag value={deltaFor(item.amount, item.label, 'variable')} /></div>
                     <button className={'manage-del' + (item.excluded ? ' active' : '')} onClick={() => toggleBudgetItemExcluded(item)} aria-label="集計から除外" title="集計から除外（変動費と二重計上になる場合）">⦸</button>
@@ -966,8 +924,8 @@ export default function Home() {
 
               <div className="budget-subheading" style={{ marginTop: 16 }}>変動費<span className="budget-subtotal">{yen(discretionaryTotal)}</span></div>
               {discretionaryItems.length === 0 && <div className="empty-state">まだ変動費の記録がありません。</div>}
-              <div ref={discretionaryDrag.containerRef}>
-                {discretionaryDrag.order.map((item, i) => editingBudgetItemId === item.id ? (
+              <div>
+                {discretionaryItems.map((item, i) => editingBudgetItemId === item.id ? (
                   <div className="manage-row" key={item.id}>
                     <input type="text" style={{ flex: 1 }} value={editBudgetItemDraft.label} onChange={(ev) => setEditBudgetItemDraft({ ...editBudgetItemDraft, label: ev.target.value })} />
                     <input type="number" style={{ width: 100 }} value={editBudgetItemDraft.amount} onChange={(ev) => setEditBudgetItemDraft({ ...editBudgetItemDraft, amount: ev.target.value })} />
@@ -975,8 +933,8 @@ export default function Home() {
                     <button className="manage-del" onClick={cancelEditBudgetItem} aria-label="キャンセル">✕</button>
                   </div>
                 ) : (
-                  <div className={'manage-row' + (discretionaryDrag.dragIndex === i ? ' dragging' : '')} key={item.id}>
-                    <span className="drag-handle" onMouseDown={(e) => discretionaryDrag.onMouseDown(e, i)} onTouchStart={(e) => discretionaryDrag.onTouchStart(e, i)}>⠿</span>
+                  <div className="manage-row" key={item.id}>
+                    <ReorderButtons index={i} count={discretionaryReorder.count} onMove={discretionaryReorder.move} />
                     <div className="manage-name">{item.label}</div>
                     <div style={{ textAlign: 'right' }}><div style={{ fontWeight: 700 }}>{yen(item.amount)}</div><DeltaTag value={deltaFor(item.amount, item.label, 'discretionary')} /></div>
                     <button className="manage-del" onClick={() => startEditBudgetItem(item)} aria-label="編集">✎</button>
@@ -1065,11 +1023,11 @@ export default function Home() {
             </div>
 
             <div className="card">
-              <div className="section-title">カテゴリの管理<span className="reorder-hint">⠿を長押しして並び替え</span></div>
-              <div ref={categoryDrag.containerRef}>
-                {categoryDrag.order.map((c, i) => (
-                  <div className={'manage-row' + (categoryDrag.dragIndex === i ? ' dragging' : '')} key={c.name}>
-                    <span className="drag-handle" onMouseDown={(e) => categoryDrag.onMouseDown(e, i)} onTouchStart={(e) => categoryDrag.onTouchStart(e, i)}>⠿</span>
+              <div className="section-title">カテゴリの管理<span className="reorder-hint">▲▼で並び替え</span></div>
+              <div>
+                {categories.map((c, i) => (
+                  <div className="manage-row" key={c.name}>
+                    <ReorderButtons index={i} count={categoryReorder.count} onMove={categoryReorder.move} />
                     <div className="manage-name"><span className="cat-mark" style={{ background: c.color }} />{c.name}</div>
                     <button className="manage-del" onClick={() => deleteCategory(c.name)} aria-label="削除">✕</button>
                   </div>
@@ -1083,11 +1041,11 @@ export default function Home() {
             </div>
 
             <div className="card">
-              <div className="section-title">支払い方法の管理<span className="reorder-hint">⠿を長押しして並び替え</span></div>
-              <div ref={methodDrag.containerRef}>
-                {methodDrag.order.map((m, i) => (
-                  <div className={'manage-row' + (methodDrag.dragIndex === i ? ' dragging' : '')} key={m.name}>
-                    <span className="drag-handle" onMouseDown={(e) => methodDrag.onMouseDown(e, i)} onTouchStart={(e) => methodDrag.onTouchStart(e, i)}>⠿</span>
+              <div className="section-title">支払い方法の管理<span className="reorder-hint">▲▼で並び替え</span></div>
+              <div>
+                {methodItems.map((m, i) => (
+                  <div className="manage-row" key={m.name}>
+                    <ReorderButtons index={i} count={methodReorder.count} onMove={methodReorder.move} />
                     <div className="manage-name">{m.name}</div>
                     <button className="manage-del" onClick={() => deleteMethod(m.name)} aria-label="削除">✕</button>
                   </div>
