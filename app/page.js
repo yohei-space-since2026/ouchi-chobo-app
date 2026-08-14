@@ -53,21 +53,23 @@ async function api(path, options) {
 }
 
 // ドラッグ&ドロップ（マウス/タッチ共通のPointer Eventsで実装）で並び替えるための小さなフック
-// pointerdown は掴んだハンドルで受け取るが、move/up は window で拾うことで
-// 指がハンドルの外に出ても（setPointerCaptureが効かない端末でも）確実に追従させる
+// 指の位置（clientY）と各行の位置を比較して並び替える方式（タッチでは行をまたぐpointerenterが
+// 発火しないため、座標比較でなければ端末によって動かなくなる）
 function useDragReorder(items, keyOf, onCommit) {
   const containerRef = useRef(null);
   const dragFromRef = useRef(null);
   const orderRef = useRef(items);
+  const onCommitRef = useRef(onCommit);
+  const keyOfRef = useRef(keyOf);
   const [order, setOrder] = useState(items);
   const [dragIndex, setDragIndex] = useState(null);
 
   useEffect(() => { if (dragIndex === null) setOrder(items); }, [items]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { orderRef.current = order; }, [order]);
+  useEffect(() => { onCommitRef.current = onCommit; });
+  useEffect(() => { keyOfRef.current = keyOf; });
 
   useEffect(() => {
-    if (dragIndex === null) return undefined;
-
     function handleMove(e) {
       if (dragFromRef.current === null || !containerRef.current) return;
       e.preventDefault();
@@ -90,7 +92,7 @@ function useDragReorder(items, keyOf, onCommit) {
       }
     }
     function handleUp() {
-      if (dragFromRef.current !== null) onCommit(orderRef.current.map(keyOf));
+      if (dragFromRef.current !== null) onCommitRef.current(orderRef.current.map(keyOfRef.current));
       dragFromRef.current = null;
       setDragIndex(null);
     }
@@ -102,8 +104,7 @@ function useDragReorder(items, keyOf, onCommit) {
       window.removeEventListener('pointerup', handleUp);
       window.removeEventListener('pointercancel', handleUp);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dragIndex]);
+  }, []); // refのみを使うので一度だけ登録すればよい
 
   function onPointerDown(e, index) {
     e.preventDefault();
