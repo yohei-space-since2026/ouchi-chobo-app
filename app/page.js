@@ -52,9 +52,9 @@ async function api(path, options) {
   return data;
 }
 
-// ドラッグ&ドロップ（マウス/タッチ共通のPointer Eventsで実装）で並び替えるための小さなフック
-// 指の位置（clientY）と各行の位置を比較して並び替える方式（タッチでは行をまたぐpointerenterが
-// 発火しないため、座標比較でなければ端末によって動かなくなる）
+// ドラッグ&ドロップで並び替えるための小さなフック。
+// Pointer Eventsは機種によって挙動が不安定なため、あえてtouch/mouseイベントを別々に扱う
+// 昔ながらの方式にしている（互換性重視）。
 function useDragReorder(items, keyOf, onCommit) {
   const containerRef = useRef(null);
   const dragFromRef = useRef(null);
@@ -70,10 +70,8 @@ function useDragReorder(items, keyOf, onCommit) {
   useEffect(() => { keyOfRef.current = keyOf; });
 
   useEffect(() => {
-    function handleMove(e) {
+    function moveTo(y) {
       if (dragFromRef.current === null || !containerRef.current) return;
-      e.preventDefault();
-      const y = e.clientY;
       const rows = Array.from(containerRef.current.children);
       let targetIndex = dragFromRef.current;
       rows.forEach((row, i) => {
@@ -91,27 +89,36 @@ function useDragReorder(items, keyOf, onCommit) {
         setDragIndex(targetIndex);
       }
     }
-    function handleUp() {
+    function finishDrag() {
       if (dragFromRef.current !== null) onCommitRef.current(orderRef.current.map(keyOfRef.current));
       dragFromRef.current = null;
       setDragIndex(null);
     }
-    window.addEventListener('pointermove', handleMove, { passive: false });
-    window.addEventListener('pointerup', handleUp);
-    window.addEventListener('pointercancel', handleUp);
+    function onMouseMove(e) { if (dragFromRef.current !== null) moveTo(e.clientY); }
+    function onTouchMove(e) {
+      if (dragFromRef.current === null) return;
+      e.preventDefault();
+      const t = e.touches && e.touches[0];
+      if (t) moveTo(t.clientY);
+    }
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', finishDrag);
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', finishDrag);
+    window.addEventListener('touchcancel', finishDrag);
     return () => {
-      window.removeEventListener('pointermove', handleMove);
-      window.removeEventListener('pointerup', handleUp);
-      window.removeEventListener('pointercancel', handleUp);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', finishDrag);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', finishDrag);
+      window.removeEventListener('touchcancel', finishDrag);
     };
   }, []); // refのみを使うので一度だけ登録すればよい
 
-  function onPointerDown(e, index) {
-    e.preventDefault();
-    dragFromRef.current = index;
-    setDragIndex(index);
-  }
-  return { containerRef, order, dragIndex, onPointerDown };
+  function startDrag(index) { dragFromRef.current = index; setDragIndex(index); }
+  function onMouseDown(e, index) { e.preventDefault(); startDrag(index); }
+  function onTouchStart(e, index) { startDrag(index); }
+  return { containerRef, order, dragIndex, onMouseDown, onTouchStart };
 }
 
 export default function Home() {
@@ -914,7 +921,7 @@ export default function Home() {
                   </div>
                 ) : (
                   <div className={'manage-row' + (fixedDrag.dragIndex === i ? ' dragging' : '') + (item.excluded ? ' excluded' : '')} key={item.id}>
-                    <span className="drag-handle" onPointerDown={(e) => fixedDrag.onPointerDown(e, i)}>⠿</span>
+                    <span className="drag-handle" onMouseDown={(e) => fixedDrag.onMouseDown(e, i)} onTouchStart={(e) => fixedDrag.onTouchStart(e, i)}>⠿</span>
                     <div className="manage-name">{item.label}{item.excluded && <span className="excluded-tag">集計外</span>}</div>
                     <div style={{ textAlign: 'right' }}><div style={{ fontWeight: 700 }}>{yen(item.amount)}</div><DeltaTag value={deltaFor(item.amount, item.label, 'fixed')} /></div>
                     <button className={'manage-del' + (item.excluded ? ' active' : '')} onClick={() => toggleBudgetItemExcluded(item)} aria-label="集計から除外" title="集計から除外（他の項目と二重計上になる場合）">⦸</button>
@@ -942,7 +949,7 @@ export default function Home() {
                   </div>
                 ) : (
                   <div className={'manage-row' + (variableDrag.dragIndex === i ? ' dragging' : '') + (item.excluded ? ' excluded' : '')} key={item.id}>
-                    <span className="drag-handle" onPointerDown={(e) => variableDrag.onPointerDown(e, i)}>⠿</span>
+                    <span className="drag-handle" onMouseDown={(e) => variableDrag.onMouseDown(e, i)} onTouchStart={(e) => variableDrag.onTouchStart(e, i)}>⠿</span>
                     <div className="manage-name">{item.label}{item.excluded && <span className="excluded-tag">集計外</span>}</div>
                     <div style={{ textAlign: 'right' }}><div style={{ fontWeight: 700 }}>{yen(item.amount)}</div><DeltaTag value={deltaFor(item.amount, item.label, 'variable')} /></div>
                     <button className={'manage-del' + (item.excluded ? ' active' : '')} onClick={() => toggleBudgetItemExcluded(item)} aria-label="集計から除外" title="集計から除外（変動費と二重計上になる場合）">⦸</button>
@@ -969,7 +976,7 @@ export default function Home() {
                   </div>
                 ) : (
                   <div className={'manage-row' + (discretionaryDrag.dragIndex === i ? ' dragging' : '')} key={item.id}>
-                    <span className="drag-handle" onPointerDown={(e) => discretionaryDrag.onPointerDown(e, i)}>⠿</span>
+                    <span className="drag-handle" onMouseDown={(e) => discretionaryDrag.onMouseDown(e, i)} onTouchStart={(e) => discretionaryDrag.onTouchStart(e, i)}>⠿</span>
                     <div className="manage-name">{item.label}</div>
                     <div style={{ textAlign: 'right' }}><div style={{ fontWeight: 700 }}>{yen(item.amount)}</div><DeltaTag value={deltaFor(item.amount, item.label, 'discretionary')} /></div>
                     <button className="manage-del" onClick={() => startEditBudgetItem(item)} aria-label="編集">✎</button>
@@ -1062,7 +1069,7 @@ export default function Home() {
               <div ref={categoryDrag.containerRef}>
                 {categoryDrag.order.map((c, i) => (
                   <div className={'manage-row' + (categoryDrag.dragIndex === i ? ' dragging' : '')} key={c.name}>
-                    <span className="drag-handle" onPointerDown={(e) => categoryDrag.onPointerDown(e, i)}>⠿</span>
+                    <span className="drag-handle" onMouseDown={(e) => categoryDrag.onMouseDown(e, i)} onTouchStart={(e) => categoryDrag.onTouchStart(e, i)}>⠿</span>
                     <div className="manage-name"><span className="cat-mark" style={{ background: c.color }} />{c.name}</div>
                     <button className="manage-del" onClick={() => deleteCategory(c.name)} aria-label="削除">✕</button>
                   </div>
@@ -1080,7 +1087,7 @@ export default function Home() {
               <div ref={methodDrag.containerRef}>
                 {methodDrag.order.map((m, i) => (
                   <div className={'manage-row' + (methodDrag.dragIndex === i ? ' dragging' : '')} key={m.name}>
-                    <span className="drag-handle" onPointerDown={(e) => methodDrag.onPointerDown(e, i)}>⠿</span>
+                    <span className="drag-handle" onMouseDown={(e) => methodDrag.onMouseDown(e, i)} onTouchStart={(e) => methodDrag.onTouchStart(e, i)}>⠿</span>
                     <div className="manage-name">{m.name}</div>
                     <button className="manage-del" onClick={() => deleteMethod(m.name)} aria-label="削除">✕</button>
                   </div>
