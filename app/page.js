@@ -17,6 +17,16 @@ function monthLabelOf(offset) {
   d.setMonth(d.getMonth() + offset);
   return d.getFullYear() + '年 ' + (d.getMonth() + 1) + '月';
 }
+// 家計の集計期間は「前月20日〜当月19日」。例：2026年8月分 → 7/20〜8/19
+const PERIOD_START_DAY = 20;
+function periodLabelOf(offset) {
+  const end = new Date();
+  end.setDate(1);
+  end.setMonth(end.getMonth() + offset);
+  const start = new Date(end);
+  start.setMonth(start.getMonth() - 1);
+  return `${start.getMonth() + 1}/${PERIOD_START_DAY}〜${end.getMonth() + 1}/${PERIOD_START_DAY - 1}`;
+}
 function todayISO() {
   const d = new Date();
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -861,7 +871,7 @@ export default function Home() {
             {carriedNotice && <div className="card" style={{ fontSize: 12, color: 'var(--good)' }}>{carriedNotice}</div>}
 
             <div className="card">
-              <div className="section-title">収支サマリー（{monthLabelOf(monthOffset)}）</div>
+              <div className="section-title">収支サマリー（{monthLabelOf(monthOffset)}：{periodLabelOf(monthOffset)}）</div>
               <div className="budget-summary-row"><span>収入合計</span><span><b>{yen(incomeTotal)}</b><DeltaTag value={deltaIncome} /></span></div>
               <div className="budget-summary-row"><span>支出合計</span><span><b>{yen(expenseTotal)}</b><DeltaTag value={deltaExpense} /></span></div>
               <div className="budget-summary-row total">
