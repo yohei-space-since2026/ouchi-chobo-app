@@ -137,9 +137,7 @@ export default function Home() {
   const [prevBudgetItems, setPrevBudgetItems] = useState([]);
 
   const [trend, setTrend] = useState([]);
-  const donutRef = useRef(null);
   const trendRef = useRef(null);
-  const donutChart = useRef(null);
   const trendChart = useRef(null);
 
   async function loadCore() {
@@ -196,10 +194,12 @@ export default function Home() {
     loadCore();
     loadExpenses(0);
     loadBudgetItems(0);
+    loadTrend();
     const interval = setInterval(() => {
       loadCore();
       loadExpenses(monthOffsetRef.current);
       loadBudgetItems(monthOffsetRef.current);
+      loadTrend();
     }, 8000);
     return () => clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -241,49 +241,14 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, categoryNamesKey, budgetsKey]);
 
-  useEffect(() => {
-    if (tab === 'charts') { renderDonut(); loadTrend(); }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, categories, expenses]);
-  useEffect(() => {
-    if (tab === 'charts' && trend.length) renderTrend();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trend]);
-
+  // 推移データの取得。中身が前回と同じなら状態を更新しない
+  // （毎回更新するとグラフが描き直されてチラつくため）
   async function loadTrend() {
-    try { const res = await api('/api/trend'); setTrend(res.months || []); }
-    catch { setTrend([]); }
-  }
-  async function renderDonut() {
-    if (!donutRef.current) return;
-    const { Chart, registerables } = await import('chart.js');
-    Chart.register(...registerables);
-    const labels = categories.map((c) => c.name);
-    const data = categories.map((c) => expenses.filter((e) => e.category === c.name).reduce((s, e) => s + Number(e.amount), 0));
-    const colors = categories.map((c) => c.color);
-    if (donutChart.current) donutChart.current.destroy();
-    donutChart.current = new Chart(donutRef.current.getContext('2d'), {
-      type: 'doughnut',
-      data: { labels, datasets: [{ data, backgroundColor: colors, borderColor: '#FFFBF6', borderWidth: 2 }] },
-      options: { maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => c.label + ': ' + yen(c.raw) } } } }
-    });
-  }
-  async function renderTrend() {
-    if (!trendRef.current) return;
-    const { Chart, registerables } = await import('chart.js');
-    Chart.register(...registerables);
-    const totalBudget = categories.reduce((s, c) => s + (Number(budgets[c.name]) || 0), 0);
-    if (trendChart.current) trendChart.current.destroy();
-    trendChart.current = new Chart(trendRef.current.getContext('2d'), {
-      data: {
-        labels: trend.map((m) => m.label.replace('年', '/').replace('月', '')),
-        datasets: [
-          { type: 'bar', label: '実績', data: trend.map((m) => m.total), backgroundColor: '#C1694F', borderRadius: 6 },
-          { type: 'line', label: '予算', data: trend.map(() => totalBudget), borderColor: '#8C8577', borderWidth: 2, pointRadius: 0 }
-        ]
-      },
-      options: { maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { font: { size: 11 } } } }, scales: { y: { ticks: { callback: (v) => yen(v) } } } }
-    });
+    try {
+      const res = await api('/api/trend');
+      const next = res.months || [];
+      setTrend((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    } catch { /* 推移グラフは補助的な表示なので、取得失敗時は前回の内容を残す */ }
   }
 
   const methodItems = useMemo(() => methods.map((m) => ({ name: m })), [methods]);
@@ -292,6 +257,43 @@ export default function Home() {
 
   const totalBudget = useMemo(() => categories.reduce((s, c) => s + (Number(budgets[c.name]) || 0), 0), [categories, budgets]);
   const totalSpent = useMemo(() => expenses.reduce((s, e) => s + Number(e.amount), 0), [expenses]);
+
+  // 推移グラフ。台帳タブを離れたら破棄し、表示中は「作り直さず中身だけ更新」する。
+  // これによりデータが変わったときだけ滑らかに反映され、数秒ごとに再描画されることがない。
+  useEffect(() => {
+    let cancelled = false;
+    if (tab !== 'dashboard') {
+      if (trendChart.current) { trendChart.current.destroy(); trendChart.current = null; }
+      return undefined;
+    }
+    (async () => {
+      if (!trendRef.current || !trend.length) return;
+      const { Chart, registerables } = await import('chart.js');
+      if (cancelled || !trendRef.current) return;
+      Chart.register(...registerables);
+      const labels = trend.map((m) => m.label.replace('年', '/').replace('月', ''));
+      const actual = trend.map((m) => m.total);
+      const budgetLine = trend.map(() => totalBudget);
+      if (trendChart.current) {
+        trendChart.current.data.labels = labels;
+        trendChart.current.data.datasets[0].data = actual;
+        trendChart.current.data.datasets[1].data = budgetLine;
+        trendChart.current.update();
+        return;
+      }
+      trendChart.current = new Chart(trendRef.current.getContext('2d'), {
+        data: {
+          labels,
+          datasets: [
+            { type: 'bar', label: '実績', data: actual, backgroundColor: '#C1694F', borderRadius: 6 },
+            { type: 'line', label: '予算', data: budgetLine, borderColor: '#8C8577', borderWidth: 2, pointRadius: 0 }
+          ]
+        },
+        options: { maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { font: { size: 11 } } } }, scales: { y: { ticks: { callback: (v) => yen(v) } } } }
+      });
+    })();
+    return () => { cancelled = true; };
+  }, [tab, trend, totalBudget]);
 
   const incomeItems = useMemo(() => budgetItems.filter((i) => i.type === 'income'), [budgetItems]);
   const fixedItems = useMemo(() => budgetItems.filter((i) => i.type === 'fixed'), [budgetItems]);
@@ -621,7 +623,6 @@ export default function Home() {
           ['add', '記入'],
           ['history', '履歴'],
           ['budget', '収支'],
-          ['charts', 'グラフ'],
           ['settings', '設定']
         ].map(([key, label]) => (
           <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{label}</button>
@@ -666,6 +667,11 @@ export default function Home() {
                     </div>
                   ))
               )}
+            </div>
+
+            <div className="card">
+              <div className="section-title">直近6か月の推移（実績と予算）</div>
+              <div className="chart-wrap"><canvas ref={trendRef} /></div>
             </div>
           </>
         )}
@@ -976,22 +982,6 @@ export default function Home() {
                 <div className="label mincho">合計</div>
                 <div className="value">{yen(assetTotal)}<DeltaTag value={deltaAsset} /></div>
               </div>
-            </div>
-          </>
-        )}
-
-        {tab === 'charts' && (
-          <>
-            <div className="card">
-              <div className="section-title">今月のカテゴリ別割合</div>
-              <div className="chart-wrap"><canvas ref={donutRef} /></div>
-              <div className="chart-legend">
-                {categories.map((c) => (<div className="legend-item" key={c.name}><span className="legend-dot" style={{ background: c.color }} />{c.name}</div>))}
-              </div>
-            </div>
-            <div className="card">
-              <div className="section-title">直近6か月の推移（実績と予算）</div>
-              <div className="chart-wrap"><canvas ref={trendRef} /></div>
             </div>
           </>
         )}
