@@ -20,7 +20,7 @@ export async function GET() {
 
   const { data, error } = await supabaseAdmin()
     .from('kakeibo_expenses')
-    .select('date, amount')
+    .select('date, amount, category')
     .gte('date', from)
     .lt('date', to);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
@@ -28,10 +28,14 @@ export async function GET() {
   const totals = months.map(({ y, m }) => {
     const key = `${y}-${String(m).padStart(2, '0')}`;
     const label = `${y}年${m}月`;
-    const total = data
-      .filter((row) => row.date.startsWith(key))
-      .reduce((s, row) => s + Number(row.amount), 0);
-    return { key, label, total };
+    const rows = data.filter((row) => row.date.startsWith(key));
+    const total = rows.reduce((s, row) => s + Number(row.amount), 0);
+    // カテゴリ別の内訳（カテゴリごとの推移グラフ用）
+    const byCategory = rows.reduce((acc, row) => {
+      acc[row.category] = (acc[row.category] || 0) + Number(row.amount);
+      return acc;
+    }, {});
+    return { key, label, total, byCategory };
   });
 
   return NextResponse.json({ months: totals });

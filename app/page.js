@@ -69,6 +69,62 @@ function useReorder(items, keyOf, onCommit) {
   return { move, count: items.length };
 }
 
+// 推移グラフ。台帳タブを離れたら破棄し、表示中は「作り直さず中身だけ更新」するので
+// 数秒ごとに再描画されてチラつくことがない。合計用にもカテゴリ別にも使える。
+function TrendChart({ active, trend, category, budgetValue, color }) {
+  const canvasRef = useRef(null);
+  const chartRef = useRef(null);
+
+  const labels = useMemo(() => trend.map((m) => m.label.replace('年', '/').replace('月', '')), [trend]);
+  const actual = useMemo(
+    () => trend.map((m) => (category ? Number((m.byCategory || {})[category] || 0) : Number(m.total || 0))),
+    [trend, category]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!active) {
+      if (chartRef.current) { chartRef.current.destroy(); chartRef.current = null; }
+      return undefined;
+    }
+    (async () => {
+      if (!canvasRef.current || !labels.length) return;
+      const { Chart, registerables } = await import('chart.js');
+      if (cancelled || !canvasRef.current) return;
+      Chart.register(...registerables);
+      const budgetLine = labels.map(() => budgetValue);
+      if (chartRef.current) {
+        chartRef.current.data.labels = labels;
+        chartRef.current.data.datasets[0].data = actual;
+        chartRef.current.data.datasets[0].backgroundColor = color;
+        chartRef.current.data.datasets[1].data = budgetLine;
+        chartRef.current.update();
+        return;
+      }
+      chartRef.current = new Chart(canvasRef.current.getContext('2d'), {
+        data: {
+          labels,
+          datasets: [
+            { type: 'bar', label: '実績', data: actual, backgroundColor: color, borderRadius: 6 },
+            { type: 'line', label: '予算', data: budgetLine, borderColor: '#8C8577', borderWidth: 2, pointRadius: 0 }
+          ]
+        },
+        options: {
+          maintainAspectRatio: false,
+          plugins: { legend: { position: 'bottom', labels: { font: { size: 11 } } } },
+          scales: { y: { ticks: { callback: (v) => yen(v) } } }
+        }
+      });
+    })();
+    return () => { cancelled = true; };
+  }, [active, labels, actual, budgetValue, color]);
+
+  // 画面から外れるときに後片付けをする
+  useEffect(() => () => { if (chartRef.current) { chartRef.current.destroy(); chartRef.current = null; } }, []);
+
+  return <div className="chart-wrap"><canvas ref={canvasRef} /></div>;
+}
+
 // 上下ボタン。先頭/末尾では押せないようにしてある。
 function ReorderButtons({ index, count, onMove }) {
   return (
@@ -137,8 +193,6 @@ export default function Home() {
   const [prevBudgetItems, setPrevBudgetItems] = useState([]);
 
   const [trend, setTrend] = useState([]);
-  const trendRef = useRef(null);
-  const trendChart = useRef(null);
 
   async function loadCore() {
     const [catRes, methodRes, budgetRes, registrantRes] = await Promise.allSettled([
@@ -257,43 +311,6 @@ export default function Home() {
 
   const totalBudget = useMemo(() => categories.reduce((s, c) => s + (Number(budgets[c.name]) || 0), 0), [categories, budgets]);
   const totalSpent = useMemo(() => expenses.reduce((s, e) => s + Number(e.amount), 0), [expenses]);
-
-  // 推移グラフ。台帳タブを離れたら破棄し、表示中は「作り直さず中身だけ更新」する。
-  // これによりデータが変わったときだけ滑らかに反映され、数秒ごとに再描画されることがない。
-  useEffect(() => {
-    let cancelled = false;
-    if (tab !== 'dashboard') {
-      if (trendChart.current) { trendChart.current.destroy(); trendChart.current = null; }
-      return undefined;
-    }
-    (async () => {
-      if (!trendRef.current || !trend.length) return;
-      const { Chart, registerables } = await import('chart.js');
-      if (cancelled || !trendRef.current) return;
-      Chart.register(...registerables);
-      const labels = trend.map((m) => m.label.replace('年', '/').replace('月', ''));
-      const actual = trend.map((m) => m.total);
-      const budgetLine = trend.map(() => totalBudget);
-      if (trendChart.current) {
-        trendChart.current.data.labels = labels;
-        trendChart.current.data.datasets[0].data = actual;
-        trendChart.current.data.datasets[1].data = budgetLine;
-        trendChart.current.update();
-        return;
-      }
-      trendChart.current = new Chart(trendRef.current.getContext('2d'), {
-        data: {
-          labels,
-          datasets: [
-            { type: 'bar', label: '実績', data: actual, backgroundColor: '#C1694F', borderRadius: 6 },
-            { type: 'line', label: '予算', data: budgetLine, borderColor: '#8C8577', borderWidth: 2, pointRadius: 0 }
-          ]
-        },
-        options: { maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { font: { size: 11 } } } }, scales: { y: { ticks: { callback: (v) => yen(v) } } } }
-      });
-    })();
-    return () => { cancelled = true; };
-  }, [tab, trend, totalBudget]);
 
   const incomeItems = useMemo(() => budgetItems.filter((i) => i.type === 'income'), [budgetItems]);
   const fixedItems = useMemo(() => budgetItems.filter((i) => i.type === 'fixed'), [budgetItems]);
@@ -671,8 +688,21 @@ export default function Home() {
 
             <div className="card">
               <div className="section-title">直近6か月の推移（実績と予算）</div>
-              <div className="chart-wrap"><canvas ref={trendRef} /></div>
+              <TrendChart active={tab === 'dashboard'} trend={trend} category={null} budgetValue={totalBudget} color="#C1694F" />
             </div>
+
+            {HEADER_CATEGORIES.filter((name) => categories.find((c) => c.name === name)).map((name) => (
+              <div className="card" key={name}>
+                <div className="section-title">直近6か月の推移：{name}</div>
+                <TrendChart
+                  active={tab === 'dashboard'}
+                  trend={trend}
+                  category={name}
+                  budgetValue={Number(budgets[name]) || 0}
+                  color={(categories.find((c) => c.name === name) || {}).color || '#C1694F'}
+                />
+              </div>
+            ))}
           </>
         )}
 
