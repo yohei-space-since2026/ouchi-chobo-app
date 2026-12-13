@@ -121,3 +121,64 @@ alter table kakeibo_budget_items add constraint kakeibo_budget_items_type_check
 -- ============================================================
 alter table kakeibo_budget_items add column if not exists excluded boolean not null default false;
 
+
+-- ============================================================
+-- 追記（2026-12 update）: 医療費控除用の医療費記録
+--   家計簿で「医療費」を記入したときに、受診者・医療機関・交通費なども同時に記録する
+-- ============================================================
+
+-- 医療機関マスタ（片道の運賃を大人・子供別に登録しておくと、交通費を自動計算する）
+create table if not exists kakeibo_medical_providers (
+  id bigint generated always as identity primary key,
+  name text not null unique,
+  fare_adult integer not null default 0,        -- 片道の運賃（大人1人分）
+  fare_child integer not null default 0,        -- 片道の運賃（子供1人分）
+  transport text not null default '公共交通機関'
+    check (transport in ('公共交通機関','タクシー','車・徒歩など')),
+  sort_order int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+-- 受診者（生計を一にする家族）。交通費は料金区分で計算する
+--   大人 / 子供（小学生）/ 未就学児（大人の付き添いがあれば無料）
+create table if not exists kakeibo_medical_patients (
+  id bigint generated always as identity primary key,
+  name text not null unique,
+  fare_type text not null default '大人' check (fare_type in ('大人','子供','未就学児')),
+  sort_order int not null default 0
+);
+-- 初回だけ、登録者（自分・妻など）を受診者の初期値としてコピーする
+insert into kakeibo_medical_patients (name, sort_order)
+  select name, sort_order from kakeibo_registrants
+on conflict (name) do nothing;
+
+-- 医療費の記録（1回の支払い＝1行）
+create table if not exists kakeibo_medical_records (
+  id bigint generated always as identity primary key,
+  expense_id bigint references kakeibo_expenses(id) on delete cascade, -- 家計簿側の支出（家計簿で消すと一緒に消える。0円の受診はなし）
+  paid_on date not null,                        -- 支払日（何年分かはこの日付で決まる）
+  patient text not null,                        -- 医療を受けた人
+  provider_id bigint references kakeibo_medical_providers(id) on delete set null,
+  provider_name text not null,                  -- 病院・薬局などの名称（マスタ削除後も残るよう名前も保持）
+  visit_type text not null default '診察・治療'
+    check (visit_type in ('診察・治療','歯科','調剤薬局','予防接種','健康診断・人間ドック','その他')),
+  kubun text not null default '診療・治療'
+    check (kubun in ('診療・治療','医薬品購入','介護保険サービス','その他の医療費')),
+  amount integer not null default 0,            -- 支払った医療費
+  reimbursed integer not null default 0,        -- うち保険などで補填される金額
+  transport_amount integer not null default 0,  -- 通院の交通費（往復・付添人込み）
+  round_trip boolean not null default true,
+  companions integer not null default 0,        -- 付添人の人数（大人料金で計算）
+  in_notice boolean not null default false,     -- 医療費通知（マイナポータル）に載っている分
+  excluded boolean not null default false,      -- 医療費控除の対象外
+  treatment_followed boolean not null default false, -- 健診で異常→治療につながった
+  memo text,
+  created_at timestamptz not null default now()
+);
+create index if not exists kakeibo_medical_records_paid_on_idx on kakeibo_medical_records (paid_on);
+create unique index if not exists kakeibo_medical_records_expense_idx on kakeibo_medical_records (expense_id);
+
+alter table kakeibo_medical_providers enable row level security;
+alter table kakeibo_medical_patients  enable row level security;
+alter table kakeibo_medical_records   enable row level security;
+-- ポリシーは作らない（service_role / secret key だけがRLSをバイパスしてアクセスできる）
