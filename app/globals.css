@@ -295,3 +295,61 @@ input[type="color"]{ padding:2px; height:38px; width:46px; flex-shrink:0; cursor
 .store-suggest-item:active{ background:var(--paper-deep); }
 .store-suggest-name{ font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .store-suggest-count{ flex-shrink:0; font-size:10.5px; color:var(--ink-soft); }
+
+/* ===== 医療費記録 ===== */
+.medical-box{
+  margin-top:12px; padding:12px 12px 14px; border-radius:14px;
+  background:rgba(143,168,136,0.10); border:1px solid rgba(143,168,136,0.55);
+}
+.medical-box-title{ font-size:12px; font-weight:700; color:#5F7558; letter-spacing:.08em; }
+.medical-box .chip:not(.selected){ background:#fff; }
+.chip-add{ border-style:dashed; }
+label.check-row.pharmacy-toggle{ margin-top:14px; font-weight:700; }
+.pharmacy-box{ margin-top:8px; }
+.chip-sub{ font-size:9.5px; margin-left:4px; opacity:.75; }
+.medical-subform{ margin-top:8px; padding:10px; background:#FFFBF6; border:1px dashed var(--rule); border-radius:10px; }
+.medical-hint{ font-size:10.5px; color:var(--ink-soft); line-height:1.6; margin-top:6px; }
+.medical-text{ font-size:12px; line-height:1.7; color:var(--ink-soft); margin:0 0 8px; }
+.medical-warn{
+  margin-top:8px; padding:7px 10px; border-radius:10px; font-size:11.5px; line-height:1.6;
+  color:var(--hanko-deep); background:#FBEFE9; border:1px solid rgba(193,105,79,0.35);
+}
+/* 交通費は家計簿に入らないので、点線の枠と薄い文字で「別扱い」に見せる */
+.medical-transport{
+  margin-top:12px; padding:9px 10px 10px; border:1.5px dashed var(--rule); border-radius:12px;
+  background:rgba(255,255,255,0.45); color:var(--ink-soft);
+}
+.medical-transport-head{ display:flex; justify-content:space-between; align-items:baseline; font-size:12.5px; font-weight:700; color:var(--ink-soft); }
+.medical-transport label.check-row{ color:var(--ink-soft); }
+.medical-only-pill{
+  display:inline-block; margin-top:5px; padding:2px 9px; border-radius:10px;
+  font-size:10.5px; color:var(--ink-soft); background:var(--paper-deep);
+}
+.medical-transport-head b{ font-size:16px; }
+.medical-transport input[type="text"]{ margin-top:6px; }
+.check-group{ display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; margin-top:6px; }
+label.check-row{
+  display:flex; align-items:center; gap:6px; margin:8px 0 0; font-size:12.5px; color:var(--ink); letter-spacing:0; cursor:pointer;
+}
+.check-group label.check-row{ margin:0; }
+label.check-row input[type="checkbox"]{ width:auto; margin:0; accent-color:var(--hanko); }
+.companion-select, .fare-type-select{ width:auto; padding:5px 8px; font-size:12px; }
+.mini-btn{
+  padding:5px 10px; font-size:11.5px; border-radius:12px; border:1px solid var(--ink);
+  background:transparent; color:var(--ink); cursor:pointer;
+}
+.link{ text-decoration:underline; cursor:pointer; }
+.medical-detail-toggle{ margin-top:12px; font-size:11.5px; color:var(--ink-soft); cursor:pointer; user-select:none; }
+.medical-detail{ margin-top:4px; }
+.medical-year-nav{ justify-content:center; margin-top:0; }
+.medical-year-nav button{ background:var(--paper-deep); }
+.medical-stats{ display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px; }
+.medical-stat{ background:var(--paper-deep); border-radius:12px; padding:8px 10px; }
+.medical-stat div{ font-size:10.5px; color:var(--ink-soft); }
+.medical-stat b{ font-size:16px; }
+.medical-stat.good{ background:rgba(143,168,136,0.22); }
+.medical-stat.good b{ color:#4F6849; }
+.entry.medical-excluded{ opacity:.5; }
+.entry-tags{ flex-wrap:wrap; }
+.tag-toggle{ cursor:pointer; border:1px dashed var(--rule); background:transparent; }
+.tag-toggle.on{ border-style:solid; background:rgba(143,168,136,0.22); color:#4F6849; }

@@ -1,6 +1,11 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { MEDICAL_CATEGORY } from '../lib/medical';
+import MedicalFields, {
+  PharmacyFields, emptyMedicalDraft, resetMedicalDraft, validateMedicalDraft, buildMedicalRecord, buildPharmacyRecord
+} from './medical/MedicalFields';
+import MedicalTab from './medical/MedicalTab';
 
 const HEADER_CATEGORIES = ['食費', '外食費', '娯楽費'];
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
@@ -173,6 +178,13 @@ export default function Home() {
   const amountRef = useRef(null);
   const addedTimer = useRef(null);
 
+  // 医療費記録（カテゴリ「医療費」を選んだときだけ使う）
+  const [medicalProviders, setMedicalProviders] = useState([]);
+  const [medicalPatients, setMedicalPatients] = useState([]);
+  const [medicalDraft, setMedicalDraft] = useState(emptyMedicalDraft);
+  const [submitting, setSubmitting] = useState(false);
+  const isMedical = selectedCat === MEDICAL_CATEGORY;
+
   // 起動直後、データが揃うまではタイトル画面を出して画面のガタつきを隠す
   const [booted, setBooted] = useState(false);
   const [splashGone, setSplashGone] = useState(false);
@@ -236,6 +248,13 @@ export default function Home() {
       setSyncedAt(new Date());
     }
   }
+  async function loadMedicalMasters() {
+    try {
+      const [prov, pat] = await Promise.all([api('/api/medical/providers'), api('/api/medical/patients')]);
+      setMedicalProviders(prov.providers || []);
+      setMedicalPatients(pat.patients || []);
+    } catch { /* 医療費のテーブルが未作成でも、家計簿の機能は止めない */ }
+  }
   async function loadExpenses(offset) {
     try {
       const res = await api('/api/expenses?month=' + monthKeyOf(offset));
@@ -270,7 +289,7 @@ export default function Home() {
     // 速すぎる点滅を避けるため、最低でも0.8秒は表示する。
     const minShow = new Promise((resolve) => setTimeout(resolve, 800));
     Promise.all([
-      Promise.allSettled([loadCore(), loadExpenses(0), loadBudgetItems(0), loadTrend(), loadStores()]),
+      Promise.allSettled([loadCore(), loadExpenses(0), loadBudgetItems(0), loadTrend(), loadStores(), loadMedicalMasters()]),
       minShow
     ]).finally(() => setBooted(true));
 
@@ -409,21 +428,59 @@ export default function Home() {
   async function submitExpense(e) {
     e.preventDefault();
     const amt = Number(amount);
-    if (!amt || amt <= 0 || !selectedCat || !selectedMethod) return;
+    // 小児医療証などで窓口0円の受診は、医療費記録だけに残す（家計簿には入れない）
+    const zeroMedical = isMedical && amount !== '' && amt === 0;
+    if ((!amt || amt <= 0) && !zeroMedical) return;
+    if (!selectedCat || !selectedMethod || submitting) return;
+    if (isMedical) {
+      const problem = validateMedicalDraft(medicalDraft);
+      if (problem) { setErrorMsg(problem); return; }
+    }
+    setSubmitting(true);
     try {
-      await api('/api/expenses', {
-        method: 'POST',
-        body: JSON.stringify({ date, amount: amt, category: selectedCat, method: selectedMethod, who, store, memo })
-      });
+      let note = `${yen(amt)}（${selectedCat}）を記入しました。`;
+      if (isMedical) {
+        // 家計簿の支出（医療費の金額だけ。交通費は入れない）と医療費記録を1回で保存する
+        const record = buildMedicalRecord(medicalDraft, medicalProviders, medicalPatients, memo);
+        // 1件分の送信データ。0円なら家計簿の支出は作らず、医療費記録だけにする
+        const entryFor = (rec, amountYen, payMethod) => (amountYen > 0
+          ? { expense: { date, amount: amountYen, category: selectedCat, method: payMethod, who, store: rec.provider_name, memo }, record: rec }
+          : { record: { ...rec, paid_on: date, amount: 0 } });
+        const entries = [entryFor(record, amt, selectedMethod)];
+        const parts = [`${record.provider_name} ${yen(amt)}`];
+        let pharmacyAmt = 0;
+        if (medicalDraft.withPharmacy) {
+          const pharmacyRecord = buildPharmacyRecord(medicalDraft, medicalProviders, record);
+          pharmacyAmt = Number(medicalDraft.pharmacyAmount) || 0;
+          entries.push(entryFor(pharmacyRecord, pharmacyAmt, medicalDraft.pharmacyMethod || selectedMethod));
+          parts.push(`${pharmacyRecord.provider_name} ${yen(pharmacyAmt)}`);
+        }
+        await api('/api/medical/records', { method: 'POST', body: JSON.stringify({ entries }) });
+        const toKakeibo = (amt > 0 ? 1 : 0) + (medicalDraft.withPharmacy && pharmacyAmt > 0 ? 1 : 0);
+        note = `${record.patient}の医療費（${parts.join('・')}）を記録しました。`
+          + (toKakeibo > 0 ? ` 家計簿には${toKakeibo}件記入しました。` : ' 0円のため家計簿には記入していません。')
+          + (record.transport_amount > 0 ? ` 交通費${yen(record.transport_amount)}は医療費記録だけに入れました。` : '')
+          + (record.excluded ? ' 医療費控除の対象外として記録しています。' : '');
+        setMedicalDraft((prev) => resetMedicalDraft(prev));
+      } else {
+        await api('/api/expenses', {
+          method: 'POST',
+          body: JSON.stringify({ date, amount: amt, category: selectedCat, method: selectedMethod, who, store, memo })
+        });
+      }
       // 続けて入力しやすいように金額・店名・メモだけ消し、記入タブに留まる
       // （日付・カテゴリ・支払い方法・入力者は前回のまま残す）
       setAmount(''); setStore(''); setMemo('');
-      setAddedNote(`${yen(amt)}（${selectedCat}）を記入しました。`);
+      setAddedNote(note);
       if (addedTimer.current) clearTimeout(addedTimer.current);
-      addedTimer.current = setTimeout(() => setAddedNote(''), 4000);
+      addedTimer.current = setTimeout(() => setAddedNote(''), 5000);
       if (amountRef.current) amountRef.current.focus();
       await loadExpenses(monthOffset);
-    } catch { setErrorMsg('支出の保存に失敗しました。もう一度お試しください。'); }
+    } catch (err) {
+      setErrorMsg('支出の保存に失敗しました。もう一度お試しください。' + (isMedical && err?.message ? `（${err.message}）` : ''));
+    } finally {
+      setSubmitting(false);
+    }
   }
   function startEditExpense(e) {
     setEditingExpenseId(e.id);
@@ -698,6 +755,7 @@ export default function Home() {
           ['add', '記入'],
           ['history', '履歴'],
           ['budget', '収支'],
+          ['medical', '医療費'],
           ['settings', '設定']
         ].map(([key, label]) => (
           <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{label}</button>
@@ -779,7 +837,17 @@ export default function Home() {
                 <div className="chip-group">
                   {categories.map((c) => (<div key={c.name} className={'chip' + (selectedCat === c.name ? ' selected' : '')} onClick={() => setSelectedCat(c.name)}>{c.name}</div>))}
                 </div>
-                <label>金額（円）</label>
+                {isMedical && (
+                  <MedicalFields
+                    draft={medicalDraft}
+                    setDraft={setMedicalDraft}
+                    providers={medicalProviders}
+                    patients={medicalPatients}
+                    memo={memo}
+                    onProvidersChanged={loadMedicalMasters}
+                  />
+                )}
+                <label>{!isMedical ? '金額（円）' : medicalDraft.withPharmacy ? '病院で払った医療費（円）' : '窓口で払った医療費（円）'}</label>
                 <input
                   ref={amountRef}
                   type="text"
@@ -796,12 +864,27 @@ export default function Home() {
                   onChange={(e) => setAmount(e.target.value.replace(/[^0-9]/g, '').slice(0, 9))}
                   required
                 />
-                <label>支払い方法</label>
+                {isMedical && (
+                  amount !== '' && Number(amount) === 0
+                    ? <div><span className="medical-only-pill">0円のため家計簿には入れず、医療費記録だけに保存します</span></div>
+                    : <div className="medical-hint">小児医療証などで窓口が0円のときは「0」と入力してください。</div>
+                )}
+                <label>{isMedical && medicalDraft.withPharmacy ? '病院の支払い方法' : '支払い方法'}</label>
                 <div className="chip-group">
                   {methods.map((m) => (<div key={m} className={'chip' + (m === '楽天Pay' ? ' rakuten' : '') + (selectedMethod === m ? ' selected' : '')} onClick={() => setSelectedMethod(m)}>{m}</div>))}
                 </div>
-                <label>お店の名前（任意）</label>
-                <div className="store-box" ref={storeBoxRef}>
+                {isMedical && (
+                  <PharmacyFields
+                    draft={medicalDraft}
+                    setDraft={setMedicalDraft}
+                    providers={medicalProviders}
+                    methods={methods}
+                    mainMethod={selectedMethod}
+                    onProvidersChanged={loadMedicalMasters}
+                  />
+                )}
+                {!isMedical && <label>お店の名前（任意）</label>}
+                {!isMedical && <div className="store-box" ref={storeBoxRef}>
                   <input
                     type="text"
                     placeholder="例）〇〇スーパー"
@@ -825,10 +908,11 @@ export default function Home() {
                       ))}
                     </div>
                   )}
-                </div>
+                </div>}
                 <label>メモ（任意）</label>
                 <input type="text" placeholder="例）友人の誕生日プレゼント" value={memo} onChange={(e) => setMemo(e.target.value)} />
-                <button type="submit" className="btn-primary">この内容で記入する</button>
+                <button type="submit" className="btn-primary" disabled={submitting}>{submitting ? '記入しています…' : 'この内容で記入する'}</button>
+                {isMedical && <div className="medical-hint" style={{ textAlign: 'center' }}>家計簿（医療費の金額のみ）と医療費記録に同時に保存します</div>}
                 {addedNote && <div className="added-note">{addedNote}　続けて記入できます。</div>}
               </form>
             </div>
@@ -1103,6 +1187,15 @@ export default function Home() {
               </div>
             </div>
           </>
+        )}
+
+        {tab === 'medical' && (
+          <MedicalTab
+            providers={medicalProviders}
+            patients={medicalPatients}
+            onMastersChanged={loadMedicalMasters}
+            onExpensesChanged={() => loadExpenses(monthOffset)}
+          />
         )}
 
         {tab === 'settings' && (
