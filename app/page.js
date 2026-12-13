@@ -173,6 +173,15 @@ export default function Home() {
   const amountRef = useRef(null);
   const addedTimer = useRef(null);
 
+  // 起動直後、データが揃うまではタイトル画面を出して画面のガタつきを隠す
+  const [booted, setBooted] = useState(false);
+  const [splashGone, setSplashGone] = useState(false);
+
+  // お店の名前サジェスト（過去の入力履歴から候補を出して表記ゆれを減らす）
+  const [storeOptions, setStoreOptions] = useState([]);
+  const [storeFocused, setStoreFocused] = useState(false);
+  const storeBoxRef = useRef(null);
+
   const [filterCat, setFilterCat] = useState('all');
   const [filterMethod, setFilterMethod] = useState('all');
   const [calendarDay, setCalendarDay] = useState(null);
@@ -257,19 +266,41 @@ export default function Home() {
   }
 
   useEffect(() => {
-    loadCore();
-    loadExpenses(0);
-    loadBudgetItems(0);
-    loadTrend();
+    // 初回はデータが出そろってからタイトル画面を閉じる。
+    // 速すぎる点滅を避けるため、最低でも0.8秒は表示する。
+    const minShow = new Promise((resolve) => setTimeout(resolve, 800));
+    Promise.all([
+      Promise.allSettled([loadCore(), loadExpenses(0), loadBudgetItems(0), loadTrend(), loadStores()]),
+      minShow
+    ]).finally(() => setBooted(true));
+
     const interval = setInterval(() => {
       loadCore();
       loadExpenses(monthOffsetRef.current);
       loadBudgetItems(monthOffsetRef.current);
       loadTrend();
+      loadStores();
     }, 8000);
     return () => clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 読み込み完了後、ふわっと消えてから要素自体を取り除く
+  useEffect(() => {
+    if (!booted) return undefined;
+    const t = setTimeout(() => setSplashGone(true), 450);
+    return () => clearTimeout(t);
+  }, [booted]);
+
+  // お店名の入力欄の外をタップしたら候補を閉じる
+  useEffect(() => {
+    if (!storeFocused) return undefined;
+    function onDocPointerDown(e) {
+      if (storeBoxRef.current && !storeBoxRef.current.contains(e.target)) setStoreFocused(false);
+    }
+    document.addEventListener('pointerdown', onDocPointerDown);
+    return () => document.removeEventListener('pointerdown', onDocPointerDown);
+  }, [storeFocused]);
 
   useEffect(() => {
     setCalendarDay(null);
@@ -309,6 +340,14 @@ export default function Home() {
 
   // 推移データの取得。中身が前回と同じなら状態を更新しない
   // （毎回更新するとグラフが描き直されてチラつくため）
+  async function loadStores() {
+    try {
+      const res = await api('/api/stores');
+      const next = res.stores || [];
+      setStoreOptions((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    } catch { /* 候補が出ないだけなので、失敗しても記入の邪魔はしない */ }
+  }
+
   async function loadTrend() {
     try {
       const res = await api('/api/trend');
@@ -594,8 +633,27 @@ export default function Home() {
 
   const printRows = [...expenses].sort((a, b) => a.date.localeCompare(b.date));
 
+  // 入力中の文字を含む候補を上から8件。未入力ならよく使う店をそのまま出す。
+  const storeSuggestions = useMemo(() => {
+    const q = store.trim().toLowerCase();
+    const list = q
+      ? storeOptions.filter((s) => s.name.toLowerCase().includes(q))
+      : storeOptions;
+    // 入力した文字とちょうど同じ候補しかないときは、出す意味がないので隠す
+    if (q && list.length === 1 && list[0].name.toLowerCase() === q) return [];
+    return list.slice(0, 8);
+  }, [store, storeOptions]);
+
   return (
     <>
+      {!splashGone && (
+        <div className={'splash' + (booted ? ' hide' : '')}>
+          <div className="splash-inner">
+            <div className="splash-title mincho">おうち帳簿</div>
+            <div className="splash-sub">読み込んでいます…</div>
+          </div>
+        </div>
+      )}
       {errorMsg && <div id="storageError">⚠ {errorMsg}</div>}
 
       <header className="cover">
@@ -743,7 +801,31 @@ export default function Home() {
                   {methods.map((m) => (<div key={m} className={'chip' + (m === '楽天Pay' ? ' rakuten' : '') + (selectedMethod === m ? ' selected' : '')} onClick={() => setSelectedMethod(m)}>{m}</div>))}
                 </div>
                 <label>お店の名前（任意）</label>
-                <input type="text" placeholder="例）〇〇スーパー" value={store} onChange={(e) => setStore(e.target.value)} />
+                <div className="store-box" ref={storeBoxRef}>
+                  <input
+                    type="text"
+                    placeholder="例）〇〇スーパー"
+                    value={store}
+                    autoComplete="off"
+                    onChange={(e) => { setStore(e.target.value); setStoreFocused(true); }}
+                    onFocus={() => setStoreFocused(true)}
+                  />
+                  {storeFocused && storeSuggestions.length > 0 && (
+                    <div className="store-suggest">
+                      {storeSuggestions.map((s) => (
+                        <button
+                          type="button"
+                          className="store-suggest-item"
+                          key={s.name}
+                          onClick={() => { setStore(s.name); setStoreFocused(false); }}
+                        >
+                          <span className="store-suggest-name">{s.name}</span>
+                          <span className="store-suggest-count">{s.count}回</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <label>メモ（任意）</label>
                 <input type="text" placeholder="例）友人の誕生日プレゼント" value={memo} onChange={(e) => setMemo(e.target.value)} />
                 <button type="submit" className="btn-primary">この内容で記入する</button>
