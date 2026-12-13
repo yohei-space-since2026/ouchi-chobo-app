@@ -147,7 +147,7 @@ function ReorderButtons({ index, count, onMove }) {
 
 export default function Home() {
   const router = useRouter();
-  const [tab, setTab] = useState('dashboard');
+  const [tab, setTab] = useState('add'); // 起動時は記入画面から始める
   const [monthOffset, setMonthOffset] = useState(0);
   const monthOffsetRef = useRef(0);
   useEffect(() => { monthOffsetRef.current = monthOffset; }, [monthOffset]);
@@ -169,7 +169,9 @@ export default function Home() {
   const [amount, setAmount] = useState('');
   const [store, setStore] = useState('');
   const [memo, setMemo] = useState('');
-  const [ocrStatus, setOcrStatus] = useState('');
+  const [addedNote, setAddedNote] = useState('');
+  const amountRef = useRef(null);
+  const addedTimer = useRef(null);
 
   const [filterCat, setFilterCat] = useState('all');
   const [filterMethod, setFilterMethod] = useState('all');
@@ -374,9 +376,14 @@ export default function Home() {
         method: 'POST',
         body: JSON.stringify({ date, amount: amt, category: selectedCat, method: selectedMethod, who, store, memo })
       });
-      setAmount(''); setStore(''); setMemo(''); setOcrStatus('');
+      // 続けて入力しやすいように金額・店名・メモだけ消し、記入タブに留まる
+      // （日付・カテゴリ・支払い方法・入力者は前回のまま残す）
+      setAmount(''); setStore(''); setMemo('');
+      setAddedNote(`${yen(amt)}（${selectedCat}）を記入しました。`);
+      if (addedTimer.current) clearTimeout(addedTimer.current);
+      addedTimer.current = setTimeout(() => setAddedNote(''), 4000);
+      if (amountRef.current) amountRef.current.focus();
       await loadExpenses(monthOffset);
-      setTab('dashboard');
     } catch { setErrorMsg('支出の保存に失敗しました。もう一度お試しください。'); }
   }
   function startEditExpense(e) {
@@ -555,23 +562,6 @@ export default function Home() {
     setTimeout(() => setSampleNote(''), 2500);
   }
 
-  async function handleOcr(file) {
-    if (!file) return;
-    setOcrStatus('画像を読み取っています…（数十秒かかることがあります）');
-    try {
-      const Tesseract = await import('tesseract.js');
-      const { data } = await Tesseract.recognize(file, 'jpn+eng', {
-        logger: (m) => { if (m.status === 'recognizing text') setOcrStatus(`読み取り中… ${Math.round(m.progress * 100)}%`); }
-      });
-      const numbers = (data.text.match(/[0-9][0-9,]{2,}/g) || []).map((s) => Number(s.replace(/,/g, ''))).filter((n) => n > 0 && n < 1000000);
-      if (numbers.length) {
-        const guess = Math.max(...numbers);
-        setAmount(String(guess));
-        setOcrStatus(`金額欄に ${yen(guess)} を自動入力しました。内容を確認して修正してください。`);
-      } else { setOcrStatus('金額を自動で見つけられませんでした。手入力してください。'); }
-    } catch { setOcrStatus('読み取りに失敗しました。手入力してください。'); }
-  }
-
   function exportCsv() {
     let list = [...expenses].sort((a, b) => a.date.localeCompare(b.date));
     if (filterCat !== 'all') list = list.filter((e) => e.category === filterCat);
@@ -719,15 +709,6 @@ export default function Home() {
         {tab === 'add' && (
           <>
             <div className="card">
-              <div className="section-title">レシートから読み取り（OCR）</div>
-              <label htmlFor="ocrFile" className="ocr-box">
-                📷 タップしてレシート写真を選択<br />
-                <span style={{ fontSize: 11 }}>金額の自動入力を試みます（読み取り精度には限界があります）</span>
-              </label>
-              <input id="ocrFile" type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={(e) => handleOcr(e.target.files[0])} />
-              <div className="ocr-status">{ocrStatus}</div>
-            </div>
-            <div className="card">
               <div className="section-title">支出を記入</div>
               <form onSubmit={submitExpense}>
                 <label>入力者</label>
@@ -741,7 +722,22 @@ export default function Home() {
                   {categories.map((c) => (<div key={c.name} className={'chip' + (selectedCat === c.name ? ' selected' : '')} onClick={() => setSelectedCat(c.name)}>{c.name}</div>))}
                 </div>
                 <label>金額（円）</label>
-                <input type="number" min="1" step="1" placeholder="例）1280" value={amount} onChange={(e) => setAmount(e.target.value)} required />
+                <input
+                  ref={amountRef}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  lang="en"
+                  enterKeyHint="done"
+                  placeholder="例）1280"
+                  value={amount}
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => setAmount(e.target.value.replace(/[^0-9]/g, '').slice(0, 9))}
+                  required
+                />
                 <label>支払い方法</label>
                 <div className="chip-group">
                   {methods.map((m) => (<div key={m} className={'chip' + (m === '楽天Pay' ? ' rakuten' : '') + (selectedMethod === m ? ' selected' : '')} onClick={() => setSelectedMethod(m)}>{m}</div>))}
@@ -751,6 +747,7 @@ export default function Home() {
                 <label>メモ（任意）</label>
                 <input type="text" placeholder="例）友人の誕生日プレゼント" value={memo} onChange={(e) => setMemo(e.target.value)} />
                 <button type="submit" className="btn-primary">この内容で記入する</button>
+                {addedNote && <div className="added-note">{addedNote}　続けて記入できます。</div>}
               </form>
             </div>
           </>
@@ -1125,7 +1122,6 @@ export default function Home() {
               <p style={{ fontSize: 12.5, lineHeight: 1.7, color: 'var(--ink-soft)' }}>
                 データはSupabase（自分たちのデータベース）に保存され、PINでログインした人だけが読み書きできます。約8秒ごとに最新の状態へ更新します。<br /><br />
                 楽天Payは支払い方法として選んで手入力する運用です。<br /><br />
-                レシートOCRはブラウザ内で処理され、画像が外部サーバーに送信されることはありません。<br /><br />
                 PDF出力はブラウザの印刷機能を使っています。<br /><br />
                 「収支」タブの固定費は、いずれカード請求額などと連動させる想定ですが、現在は手入力のみです。
               </p>
